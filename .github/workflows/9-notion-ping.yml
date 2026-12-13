@@ -1,0 +1,48 @@
+name: 9-notion-ping
+
+# One-off: post a comment on the queue page through the repo's own Notion integration, to see
+# whether the Notion mobile app pushes a notification for a comment created by the API.
+# Dispatch only. Writes nothing to the repo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "Comment text"
+        default: "Notification test"
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post the comment
+        env:
+          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+          PAGE_ID: 4327b83d-09cc-8148-bb96-d39e11ecf932
+          TEXT: ${{ github.event.inputs.text }}
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime, urllib.request, urllib.error
+          key, page, text = os.environ["NOTION_API_KEY"], os.environ["PAGE_ID"], os.environ["TEXT"]
+          stamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30)))
+          body = json.dumps({"parent": {"page_id": page},
+                             "rich_text": [{"type": "text", "text": {"content":
+                               "%s - posted by the pipeline at %s IST" % (text, stamp.strftime("%H:%M:%S"))}}]}).encode()
+          req = urllib.request.Request("https://api.notion.com/v1/comments", data=body, method="POST",
+              headers={"Authorization": "Bearer " + key, "Notion-Version": "2022-06-28",
+                       "Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  out = json.load(r)
+              print("posted at %s IST" % stamp.strftime("%H:%M:%S"))
+              print("comment id:", out.get("id"))
+              print("url:", out.get("url", "(none returned)"))
+              print("created_time:", out.get("created_time"))
+          except urllib.error.HTTPError as e:
+              print("FAILED HTTP", e.code, e.read().decode("utf-8", "replace")[:400])
+              raise SystemExit(1)
+          PY

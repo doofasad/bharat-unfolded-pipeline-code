@@ -1,0 +1,48 @@
+name: 0e-replies
+
+# Reads his Telegram replies, every fifteen minutes.
+#
+# The approval clock is gone (11 Dec 2026: he does not want to be asked). Scripts join the queue from
+# the gates in 0a-draft, and the only thing a reply can still do is hold one before it posts: an
+# explicit approval ("post it", "approved", "haan") on a queued script is a no-op, and anything else
+# holds it and keeps his words with it. Ambiguous is a hold, never a post.
+
+on:
+  schedule:
+    - cron: '*/15 3-18 * * *'   # 03:00-18:59 UTC = 08:30-00:29 IST, when he is awake to reply
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write     # a button tap may dispatch the poster
+
+concurrency:
+  group: bharat-replies
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Kolkata
+
+jobs:
+  replies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Read new replies
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 tools/telegram_replies.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the review file, the queue and the read offset in the repo
+        run: |
+          set -euo pipefail
+          git config user.email "actions@github.com"
+          git config user.name "pipeline"
+          git add content/queue.json content/telegram_state.json content/telegram.json 2>/dev/null || true
+          git diff --cached --quiet && { echo "nothing to commit"; exit 0; }
+          bash tools/persist_git.sh "replies: $(date +%F' '%H:%M) IST"

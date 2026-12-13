@@ -1,0 +1,25 @@
+name: 8-notion-timeline
+on:
+  schedule:
+    - cron: '12,42 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: bharat-notion-timeline
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Refresh the private read-only timeline
+        env:
+          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+          NOTION_PAGE_ID: 4327b83d-09cc-8148-bb96-d39e11ecf932
+        run: |
+          set -euo pipefail
+          python3 tools/timeline_notion.py | tee -a "$GITHUB_STEP_SUMMARY"

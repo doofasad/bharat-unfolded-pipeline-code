@@ -1,0 +1,18 @@
+name: 2-photos
+on:
+  workflow_dispatch:
+    inputs:
+      episode: {description: "Episode folder", default: "01-chenab-bridge"}
+jobs:
+  photos:
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/fetch_photos.py "episodes/${{ inputs.episode }}"
+      - name: Commit downloaded photos
+        run: |
+          git config user.email "actions@github.com"; git config user.name "pipeline"
+          git add "episodes/${{ inputs.episode }}/photos"
+          git commit -m "photos for ${{ inputs.episode }}" || echo "nothing new"
+          git push

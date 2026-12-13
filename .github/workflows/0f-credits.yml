@@ -1,0 +1,61 @@
+name: 0f-credits
+
+# The credit line he asked for on 11 Dec 2026, and the two alerts that must not wait for it.
+#
+#   Daily dashboard, 09:00 IST: what was used in the last 24 hours, the balance now, the runway in
+#   episodes, and the pipeline counts (seeds unused, scripts queued in post order, episodes posted).
+#   Numbers only, no content commentary.
+#
+#   Alerts, every six hours: a balance under 20 per cent of the pack, or a pack inside 14 days of
+#   expiry. Each fires once when it crosses and stays quiet until it recovers, so it cannot nag.
+#
+# The balance is computed, not read: Sarvam has no balance endpoint, so it is the figure the owner
+# read off Settings > Billing (content/credit_anchor.json) minus everything billed since
+# (content/usage.jsonl). The line says how old that reading is.
+
+on:
+  schedule:
+    - cron: '30 3 * * *'     # 03:30 UTC = 09:00 IST, the daily line
+    - cron: '0 */6 * * *'    # every six hours, the alerts
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dashboard, alerts, or both"
+        default: "both"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bharat-credits
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Kolkata
+
+jobs:
+  line:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Send the dashboard
+        if: github.event.schedule == '30 3 * * *' || inputs.mode == 'dashboard' || inputs.mode == 'both'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: python3 tools/credits_line.py --dashboard | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check the alert thresholds
+        if: github.event.schedule == '0 */6 * * *' || inputs.mode == 'alerts' || inputs.mode == 'both'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: python3 tools/credits_line.py --alerts | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the alert state
+        run: |
+          git config user.email "actions@github.com"
+          git config user.name "pipeline"
+          git add content/credit_alert_state.json 2>/dev/null || true
+          git commit -m "credits: alert state $(date +%F)" || echo "nothing to commit"
+          git pull --rebase --autostash || true
+          git push || echo "push skipped"

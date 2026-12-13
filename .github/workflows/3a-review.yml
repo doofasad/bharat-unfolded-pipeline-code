@@ -1,0 +1,76 @@
+name: 3a-review
+# Re-review an episode that already has a script, without rewriting it. 05-bogibeel-bridge
+# was reviewed before the political-figure rule existed, so its reviewed stamp no longer
+# binds the bytes on disk. This runs the same gates 0a-draft runs after writing: format,
+# review with up to three revise attempts, two publishers per fact, and photos (which now
+# refuses a political figure at fetch time).
+on:
+  workflow_dispatch:
+    inputs:
+      episode: {description: "Episode folder", default: "episodes/05-bogibeel-bridge"}
+permissions: {contents: write}
+concurrency: {group: bharat-review, cancel-in-progress: false}
+jobs:
+  review:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 50}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Validate, review, sources, photos
+        env:
+          EP: ${{ inputs.episode }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo validate > "$RUNNER_TEMP/gate"
+          python3 tools/validate.py "$EP"
+          echo review > "$RUNNER_TEMP/gate"
+          for attempt in 1 2 3; do
+            rc=0
+            python3 tools/review_episode.py "$EP" || rc=$?
+            if [ "$rc" -eq 0 ]; then break; fi
+            if [ "$rc" -eq 2 ]; then echo reviewer_unavailable > "$RUNNER_TEMP/gate"; exit "$rc"; fi
+            if [ "$attempt" -eq 3 ]; then exit "$rc"; fi
+            rc=0
+            python3 tools/revise_episode.py "$EP" || rc=$?
+            case "$rc" in
+              75) echo gemini_quota > "$RUNNER_TEMP/gate"; exit "$rc" ;;
+              76) echo subject_facts > "$RUNNER_TEMP/gate"; exit "$rc" ;;
+              0) ;;
+              *) exit "$rc" ;;
+            esac
+          done
+          echo sources > "$RUNNER_TEMP/gate"
+          python3 tools/verify_sources.py "$EP"
+          echo photos > "$RUNNER_TEMP/gate"
+          rc=0
+          python3 tools/fetch_photos.py "$EP" || rc=$?
+          if [ "$rc" -eq 75 ]; then echo infrastructure > "$RUNNER_TEMP/gate"; exit "$rc"; fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          bash tools/checkpoint.sh "$EP" reviewed
+      - name: Record a block after a content failure
+        if: failure()
+        env:
+          EP: ${{ inputs.episode }}
+        run: |
+          set -euo pipefail
+          GATE=$(cat "$RUNNER_TEMP/gate" 2>/dev/null || echo infrastructure)
+          case "$GATE" in
+            validate) REASON='Script broke a format or length rule' ;;
+            review) REASON='Reviewer found a claim the facts do not support' ;;
+            sources) REASON='A fact rests on fewer than two publishers' ;;
+            photos) REASON='No licensed photo matched the episode, or a photo showed a political figure' ;;
+            subject_facts) REASON='Seed does not document a change over time' ;;
+            gemini_quota) printf '%s\n' 'Gemini quota; not a rejection' >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+            *) printf '%s\n' "Stopped at $GATE; eligible for retry" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+          esac
+          STOP=reviewed
+          if [ "$GATE" = subject_facts ]; then STOP=written; fi
+          python3 tools/episode_state.py block "$EP" "$REASON" "$STOP"
+          git add content/queue.json
+          bash tools/persist_git.sh "blocked: $EP at $GATE"

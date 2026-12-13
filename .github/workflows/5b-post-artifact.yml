@@ -1,0 +1,43 @@
+name: 5b-post-artifact
+
+# Recovery, not a second upload attempt. An uncertain outcome cannot be cleared by a stale queue.
+on:
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: "Episode folder, e.g. episodes/03-atal-tunnel"
+        required: true
+      post:
+        description: "Type yes: owner approves checking and repairing THIS episode"
+        default: "no"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bharat-daily
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EPISODE: ${{ inputs.episode }}
+      CONFIRM_POST: ${{ inputs.post }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+
+      - name: Owner approval and prior upload check
+        run: |
+          set -euo pipefail
+          test "$CONFIRM_POST" = yes
+          python3 tools/upload_ledger.py check-video "$EPISODE"
+          python3 tools/upload_ledger.py repair
+          git add content/queue.json
+          if ! git diff --cached --quiet; then
+            bash tools/persist_git.sh 'queue: reconcile confirmed YouTube upload'
+          fi
+

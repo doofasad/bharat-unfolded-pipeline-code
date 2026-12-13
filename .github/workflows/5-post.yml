@@ -1,0 +1,35 @@
+name: 5-post
+on:
+  workflow_dispatch:
+    inputs:
+      episode: {description: "Episode folder", default: "01-chenab-bridge"}
+      post: {description: "Type yes: owner approves posting THIS episode", default: "no"}
+      checkonly: {description: "Type yes: pre-flight check only (secrets + file + description), nothing posted", default: "no"}
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Owner approval gate
+        run: test "${{ inputs.post }}" = "yes" -o "${{ inputs.checkonly }}" = "yes"
+      - name: Pre-flight check (nothing posted)
+        if: inputs.checkonly == 'yes' && inputs.post != 'yes'
+        env:
+          SHORTS_DRIVE_URL: ${{ secrets.SHORTS_DRIVE_URL }}
+          SHORTS_DRIVE_TOKEN: ${{ secrets.SHORTS_DRIVE_TOKEN }}
+        run: |
+          test -n "$SHORTS_DRIVE_URL" && test -n "$SHORTS_DRIVE_TOKEN" && echo "SECRETS PRESENT"
+          test -f "episodes/${{ inputs.episode }}/final.mp4" && echo "FINAL.MP4 PRESENT"
+          python3 tools/make_description.py "episodes/${{ inputs.episode }}"
+      - name: Get rendered video
+        run: |
+          test -f "episodes/${{ inputs.episode }}/final.mp4" || { echo "final.mp4 not in repo - run 4-render and download/commit it first"; exit 1; }
+      - name: Legacy publish path disabled; use 5b
+        if: inputs.post == 'yes'
+        env:
+          SHORTS_DRIVE_URL: ${{ secrets.SHORTS_DRIVE_URL }}
+          SHORTS_DRIVE_TOKEN: ${{ secrets.SHORTS_DRIVE_TOKEN }}
+          CONFIRM_POST: ${{ inputs.post }}
+        run: |
+          echo "Use 5b-post-artifact. The legacy path cannot reconcile upload outcomes."
+          exit 1

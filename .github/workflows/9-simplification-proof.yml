@@ -1,0 +1,34 @@
+name: 9-simplification-proof
+on:
+  push:
+    branches: [simplify-queue]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          set -euo pipefail
+          python3 tools/episode_state_selftest.py
+          python3 tools/seed_gate_selftest.py
+          python3 tools/verify_sources_selftest.py
+          python3 tools/upload_resume_selftest.py
+          python3 tools/upload_ledger_selftest.py
+          python3 tools/licence_gate.py show
+      - name: Verify existing Notion credentials and target parent, without writing
+        env:
+          NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+          NOTION_PAGE_ID: 4327b83d-09cc-8148-bb96-d39e11ecf932
+          PYTHONPATH: tools
+        run: |
+          python3 - <<'PY'
+          import notion_sync as n
+          assert n.KEY and n.PAGE
+          page = n.api('GET', 'pages/' + n.PAGE)
+          assert not page.get('archived')
+          print(page['url'])
+          PY

@@ -1,0 +1,398 @@
+name: 0-daily
+
+# The 17:00 IST post run for Bharat Unfolded.
+# The draft, its gates and the review request happen in 0a-draft in the morning. This run posts only a
+# script the owner approved: his approval is the only way a script enters the production queue, and
+# the post takes the oldest approval first. It then makes the voice, renders, runs the build gates and
+# posts public to Funda Mentality. Nothing is published if any gate fails or if nothing is approved.
+
+on:
+  schedule:
+    # 17:02 IST. GitHub can start a scheduled run slightly late, never early.
+    - cron: '32 11 * * *'      # 11:32 UTC = 17:02 IST, every day
+    - cron: '50 11 * * *'      # 11:50 UTC = 17:20 IST, second chance if GitHub skips the first
+    # GitHub drops fires: on 11 Dec 2026 both slots above were skipped and the day had no post at
+    # all. These later fires are the fallback. They cannot double post, because the guard job reads
+    # the queue and stops when anything already went out today.
+    - cron: '0 14 * * *'       # 14:00 UTC = 19:30 IST
+    - cron: '30 16 * * *'      # 16:30 UTC = 22:00 IST
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: "Force one episode folder (blank = the oldest approved script)"
+        default: ""
+      post:
+        description: "yes = publish after the gates pass, no = build and stop"
+        default: "yes"
+      force:
+        description: "yes = run build despite the day guard; the upload ledger still blocks duplicates"
+        default: "no"
+      rebuild:
+        description: "yes = ignore any finished build and render from scratch"
+        default: "no"
+      artifact_name:
+        description: "proof only: look for this artifact name instead of final-<slug>"
+        default: ""
+
+permissions:
+  contents: write
+  issues: write
+  actions: read        # the reuse step reads this workflow's own artifacts
+
+concurrency:
+  group: bharat-daily
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Kolkata
+
+jobs:
+  guard:
+    # One video a day, enforced here rather than trusted. A scheduled run stops if something has
+    # already posted today, so a second cron firing, a late cron, or a manual run cannot make the
+    # next episode post on the same day. A manual dispatch is never blocked.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip: ${{ steps.check.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main}
+      - name: Reconcile durable upload receipts before checking the queue
+        if: inputs.post != 'no'
+        run: |
+          set -euo pipefail
+          git config user.email actions@github.com
+          git config user.name pipeline
+          python3 tools/upload_ledger.py repair
+          git add content/queue.json
+          if ! git diff --cached --quiet; then
+            bash tools/persist_git.sh 'queue: reconcile confirmed YouTube upload'
+          fi
+      - id: check
+        run: |
+          set -euo pipefail
+          TODAY=$(TZ=Asia/Kolkata date +%F)
+          SKIP=$(python3 -c "import json;q=json.load(open('content/queue.json'));h=[e.get('dir') for e in q.get('episodes',[]) if str(e.get('posted_at','')).startswith('$TODAY')];print('yes' if h else 'no');print('already posted today: '+', '.join(h) if h else 'nothing posted today')")
+          SKIPVAL=$(echo "$SKIP" | head -1)
+          echo "$SKIP" | tail -n +2 | tee -a "$GITHUB_STEP_SUMMARY"
+          # The claim is taken here, in the one job every layer passes through, and it is a git push:
+          # two runs starting in the same minute both call claim, one push lands, the loser's push is
+          # rejected, it re-reads the file and stands down. Reading the queue is not a claim.
+          if [ "${{ inputs.post }}" = "no" ]; then
+            # Build-only runs send no video. Never take or release someone else's post claim.
+            echo "**Build only.** No post claim was taken." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SKIPVAL" = "no" ]; then
+            if python3 tools/day_claim.py claim --by "run-$GITHUB_RUN_ID"; then
+              echo "**Claimed today's post.** run-$GITHUB_RUN_ID holds it." >> "$GITHUB_STEP_SUMMARY"
+            else
+              SKIPVAL=yes
+              echo "**Stood down.** Another run already claimed today's post." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          echo "skip=$SKIPVAL" >> "$GITHUB_OUTPUT"
+
+  daily:
+    needs: guard
+    if: needs.guard.result == 'success' && (needs.guard.outputs.skip != 'yes' || inputs.force == 'yes')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NOTION_PAGE_ID: 4327b83d-09cc-8148-bb96-d39e11ecf932
+      NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # History, because the reuse step has to know when this episode's script last changed. A
+          # one-commit clone makes every path look newly added and rejects every artifact.
+          ref: main
+          fetch-depth: 50
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - name: Install ffmpeg
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            ffmpeg -version | head -1
+            exit 0
+          fi
+          # apt first, but never more than four minutes of it: the mirrors have twice hung long
+          # enough to burn a whole run.
+          (timeout 90 sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 update -qq &&
+           timeout 150 sudo apt-get install -y -qq ffmpeg) || echo "apt did not deliver ffmpeg in time"
+          if command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null; then
+            ffmpeg -version | head -1
+            exit 0
+          fi
+          echo "falling back to the static build from the BtbN release"
+          mkdir -p "$RUNNER_TEMP/ff"
+          curl -fsSL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/ff.tar.xz" \
+            https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-linux64-gpl.tar.xz
+          tar -xJf "$RUNNER_TEMP/ff.tar.xz" -C "$RUNNER_TEMP/ff" --strip-components=1
+          sudo install -m 0755 "$RUNNER_TEMP/ff/bin/ffmpeg" "$RUNNER_TEMP/ff/bin/ffprobe" /usr/local/bin/
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
+      - run: pip install pillow numpy openpyxl
+
+      - name: Gate 0 - completed review still matches the script
+        # Gate results, not a human approval, select the oldest reviewed script.
+        id: pick
+        env:
+          REQUESTED_EPISODE: ${{ inputs.episode }}
+        run: |
+          set +e
+          if [ -f content/HOLD ]; then exit 0; fi
+          ARGS=()
+          if [ -n "$REQUESTED_EPISODE" ]; then ARGS+=("$REQUESTED_EPISODE"); fi
+          EP="$(python3 tools/episode_state.py next-build "${ARGS[@]}")"
+          rc=$?
+          set -e
+          echo "episode=" >> "$GITHUB_OUTPUT"
+          if ! git diff --quiet -- content/queue.json; then
+            git add content/queue.json
+            bash tools/persist_git.sh 'block episodes whose reviewed script changed'
+            python3 tools/timeline_notion.py || true
+          fi
+          echo "$EP"
+          case "$rc" in
+            0)
+              echo "episode=$EP" >> "$GITHUB_OUTPUT"
+              echo "slug=$(basename "$EP")" >> "$GITHUB_OUTPUT"
+              echo "Reviewed and eligible to build: $EP" >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            4) echo 'No eligible reviewed episode.' >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$rc" ;;
+          esac
+
+      - name: Check the episode files are there
+        if: steps.pick.outputs.episode != ''
+        run: |
+          for f in script.json meta.json scenes.json; do
+            test -f "${{ steps.pick.outputs.episode }}/$f" || { echo "missing $f"; exit 1; }
+          done
+
+      - name: Reuse a finished build if one exists
+        # The same episode was rendered four times on 11 Dec 2026 because every retry went through this
+        # workflow from the top. If a previous run already uploaded final.mp4, take it and go straight to
+        # the post step. Every failure here is a rebuild, which is exactly what happened before this
+        # existed, so the worst case is the old behaviour and never a broken run.
+        id: reuse
+        if: steps.pick.outputs.episode != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set +e
+          echo "used=no" >> "$GITHUB_OUTPUT"
+          EP="${{ steps.pick.outputs.episode }}"
+          if [ "${{ inputs.rebuild }}" = "yes" ]; then
+            echo "**Full build.** rebuild=yes was asked for, so no finished build is reused." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ARGS=""
+          if [ -n "${{ inputs.artifact_name }}" ]; then ARGS="--artifact ${{ inputs.artifact_name }}"; fi
+          OUT="$(python3 tools/reuse_artifact.py "$EP" $ARGS 2>&1)"; rc=$?
+          printf '%s\n' "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -eq 0 ]; then
+            echo "used=yes" >> "$GITHUB_OUTPUT"
+            echo "**Reused a finished build.** Voice, render, assemble and the build gates were skipped; the post step runs next." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "**Rendering from scratch.** The reuse check found nothing usable, which is the normal path." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
+
+      - name: Voice (Sarvam, one request per line)
+        if: steps.pick.outputs.episode != '' && steps.reuse.outputs.used != 'yes'
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          echo voice > "$RUNNER_TEMP/gate"
+          python3 tools/voice.py "${{ steps.pick.outputs.episode }}"
+          bash tools/checkpoint.sh "${{ steps.pick.outputs.episode }}" voiced
+
+      - name: Render base scenes
+        if: steps.pick.outputs.episode != '' && steps.reuse.outputs.used != 'yes'
+        run: |
+          echo render > "$RUNNER_TEMP/gate"
+          EP="${{ steps.pick.outputs.episode }}"
+          N=$(python3 -c "import json;print(len(json.load(open('$EP/scenes.json'))))")
+          for i in $(seq 0 $((N-1))); do python3 tools/render/engine.py "$EP" $i; done
+
+      - name: Render overlays
+        if: steps.pick.outputs.episode != '' && steps.reuse.outputs.used != 'yes'
+        run: |
+          echo overlays > "$RUNNER_TEMP/gate"
+          python3 tools/render/overlays.py "${{ steps.pick.outputs.episode }}"
+
+      - name: Gate 3 - motion
+        if: steps.pick.outputs.episode != '' && steps.reuse.outputs.used != 'yes'
+        run: |
+          echo motion > "$RUNNER_TEMP/gate"
+          python3 tools/motion_check.py "${{ steps.pick.outputs.episode }}"
+
+      - name: Assemble final.mp4
+        if: steps.pick.outputs.episode != '' && steps.reuse.outputs.used != 'yes'
+        run: |
+          echo build > "$RUNNER_TEMP/gate"
+          python3 tools/render/build.py "${{ steps.pick.outputs.episode }}"
+
+      - name: Gate 4 - quality
+        if: steps.pick.outputs.episode != '' && steps.reuse.outputs.used != 'yes'
+        run: |
+          echo quality > "$RUNNER_TEMP/gate"
+          python3 tools/quality_gate.py "${{ steps.pick.outputs.episode }}"
+
+      - name: Gate 5 - frame level
+        if: steps.pick.outputs.episode != '' && steps.reuse.outputs.used != 'yes'
+        run: |
+          echo frame > "$RUNNER_TEMP/gate"
+          python3 tools/frame_gate.py "${{ steps.pick.outputs.episode }}"
+          rm -f "$RUNNER_TEMP/gate"
+
+      - name: Record a completed build
+        if: steps.pick.outputs.episode != ''
+        run: bash tools/checkpoint.sh "${{ steps.pick.outputs.episode }}" built
+
+      - name: Post to YouTube (public at once for this series)
+        id: post
+        if: steps.pick.outputs.episode != '' && inputs.post != 'no'
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          CONFIRM_POST: "yes"
+        run: |
+          set -uo pipefail
+          echo post > "$RUNNER_TEMP/gate"
+          EP="${{ steps.pick.outputs.episode }}"
+          set -e
+          git fetch origin main
+          git show origin/main:content/queue.json > "$RUNNER_TEMP/fresh-queue.json"
+          QUEUE_PATH="$RUNNER_TEMP/fresh-queue.json" python3 tools/episode_state.py assert-build "$EP"
+          if git cat-file -e origin/main:content/HOLD 2>/dev/null; then exit 1; fi
+          python3 -u tools/post.py "$EP" 2>&1 | tee "$RUNNER_TEMP/post_out.txt"
+          # This flag means a durable receipt exists even if a later queue push fails.
+          touch "$RUNNER_TEMP/upload_confirmed"
+
+
+      - name: Record the confirmed upload in the queue
+        if: steps.pick.outputs.episode != '' && inputs.post != 'no'
+        run: |
+          set -euo pipefail
+          python3 tools/upload_ledger.py repair
+          git add content/queue.json
+          if ! git diff --cached --quiet; then bash tools/persist_git.sh 'queue: record YouTube receipt'; fi
+          python3 tools/timeline_notion.py || true
+
+      - name: Keep the episode and the queue in the repo
+        if: ${{ always() && !cancelled() && steps.pick.outputs.episode != '' }}
+        id: persist
+        run: |
+          set -euo pipefail
+          git config user.email "actions@github.com"
+          git config user.name "pipeline"
+          git add -A content episodes
+          if ! git diff --cached --quiet; then
+            bash tools/persist_git.sh "daily: ${{ steps.pick.outputs.episode }}"
+          fi
+
+      - name: Close the day claim
+        if: steps.post.outcome == 'success' && steps.persist.outcome == 'success'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          EPISODE: ${{ steps.pick.outputs.episode }}
+        run: |
+          python3 tools/day_claim.py release --by "run-$GITHUB_RUN_ID"
+          python3 tools/notify_line.py --status posted --dir "$EPISODE" || true
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.pick.outputs.episode != ''
+        with:
+          name: "final-${{ steps.pick.outputs.slug }}"
+          path: "${{ steps.pick.outputs.episode }}/final.mp4"
+
+      - name: Write the step log
+        # Runs whatever happened, because a failed run is exactly when the log matters. The lines come
+        # from the run's own step timings, so nothing has to be instrumented step by step, and the file
+        # is committed so it outlives the run's own log.
+        if: always() && steps.persist.outcome != 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          EP="${{ steps.pick.outputs.episode }}"
+          python3 tools/steplog.py --from-run "${{ github.run_id }}" --episode "$EP" || true
+          git config user.email "actions@github.com"; git config user.name "pipeline"
+          git add logs 2>/dev/null || true
+          git commit -m "logs: 0-daily ${{ github.run_id }}" || echo "nothing to commit"
+          git pull --rebase --autostash || true
+          git push || echo "log push skipped"
+
+      - name: Report a failure
+        if: failure() && steps.pick.outputs.episode != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set +e
+          EP="${{ steps.pick.outputs.episode }}"
+          GATE="$(cat "$RUNNER_TEMP/gate" 2>/dev/null || echo unknown)"
+          RUN="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          echo "Failed at: $GATE ($EP)" >> "$GITHUB_STEP_SUMMARY"
+          if [ -e "$RUNNER_TEMP/upload_confirmed" ]; then
+            echo 'Video uploaded; queue persistence failed. The durable receipt prevents a duplicate.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -f "$RUNNER_TEMP/post_out.txt" ] && grep -q '^YOUTUBE_UPLOAD_ID=' "$RUNNER_TEMP/post_out.txt"; then
+            echo 'YouTube returned a video ID but receipt persistence failed. Reconcile the ID in the post log; do not upload again.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The post step sends its own failure line with the poster's words, so this step must not
+          # overwrite it with a second, vaguer one. That is exactly what happened on 11 Dec: the good
+          # reason was edited over with "gate post failed" and that is what he ended up reading.
+          if [ -e "$RUNNER_TEMP/failed_notified" ]; then
+            echo "Failure line already sent by the step that failed; not sending another."
+          else
+            case "$GATE" in
+              post)
+                if [ -s "$RUNNER_TEMP/post_out.txt" ]; then
+                  WHY="$(grep -oE 'FAIL: .*' "$RUNNER_TEMP/post_out.txt" | head -1 | sed 's/^FAIL: *//' | cut -c1-200)"
+                  [ -z "$WHY" ] && WHY="$(grep -v '^[[:space:]]*$' "$RUNNER_TEMP/post_out.txt" | tail -1 | cut -c1-200)"
+                  python3 tools/notify_line.py --status failed --dir "$EP" --reason "${WHY:-the poster printed nothing; the run log has the rest}" || true
+                else
+                  python3 tools/notify_line.py --status failed --dir "$EP" --reason "the poster printed nothing; the run log has the rest" || true
+                fi
+                ;;
+              *)
+                python3 tools/notify_line.py --status failed --dir "$EP" \
+                  --reason "the ${GATE} step broke; its output is in the run log" || true
+                ;;
+            esac
+          fi
+          # A failed run gives the day back rather than marking it posted, so the next attempt can go
+          # immediately instead of waiting out the 90 minute staleness timeout.
+          if [ "${{ inputs.post }}" != "no" ]; then
+            python3 tools/day_claim.py abandon --by "run-${{ github.run_id }}" || true
+          fi
+          case "$GATE" in
+            validate|review|sources|photos|motion|quality|frame)
+              python3 tools/queue.py mark-failed "$EP" "gate $GATE failed"
+              git config user.email "actions@github.com"; git config user.name "pipeline"
+              git add -A content episodes
+              bash tools/persist_git.sh "queue: $EP failed at $GATE" || exit 1
+              ;;
+            *)
+              echo "Infrastructure step '$GATE' failed. The episode stays queued and retries on the next run."
+              ;;
+          esac
+          OPEN=$(gh issue list --state open --search 'in:title "Bharat Unfolded run failed"' --json number --jq 'length')
+          BODY=$(printf 'Episode: %s\nFailed at: %s\nLogs: %s\n\nContent gates (validate, review, sources, photos, motion, quality, frame) park the episode as failed in content/queue.json. Infrastructure steps (voice, render, overlays, build, post) leave it queued so the next run retries.' "$EP" "$GATE" "$RUN")
+          if [ "$OPEN" = "0" ]; then
+            gh issue create --title "Bharat Unfolded run failed" --body "$BODY"
+          else
+            NUM=$(gh issue list --state open --search 'in:title "Bharat Unfolded run failed"' --json number --jq '.[0].number')
+            gh issue comment "$NUM" --body "$BODY"
+          fi

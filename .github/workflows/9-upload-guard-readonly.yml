@@ -1,0 +1,36 @@
+name: 9-upload-guard-readonly
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: main}
+      - name: Read production ledger and exercise already-posted refusal
+        run: |
+          python3 - <<'PY'
+          import json
+          import sys
+          from unittest.mock import patch
+          sys.path.insert(0, 'tools')
+          import upload_ledger as ledger
+          _, rows = ledger.read()
+          print(f'Production upload ledger readable ({len(rows)} entries).')
+          ledger.repair()
+          with open('content/queue.json') as f:
+              posted = next(r['dir'] for r in json.load(f)['episodes'] if r['status']=='posted' and r['dir'] not in rows)
+          with patch.object(ledger, 'save', side_effect=AssertionError('Attempted a write in read-only proof')):
+              try:
+                  ledger.begin(posted)
+              except RuntimeError as error:
+                  if 'remote queue already records' not in str(error) and 'ledger already covers today' not in str(error):
+                      raise
+                  print(f'Reservation reached for {posted}; refused safely: {error}')
+              else:
+                  raise AssertionError('Reservation failed to refuse a posted episode')
+          print('No ledger write, upload or notification ran.')
+          PY

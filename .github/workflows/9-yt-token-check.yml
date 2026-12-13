@@ -1,0 +1,48 @@
+name: 9-yt-token-check
+
+# Proves the YouTube credentials still work, and uploads nothing.
+#
+# Why this exists: a Google Cloud project left in Testing issues a refresh token that expires after
+# seven days, and the failure is silent until a post is lost. This exchanges the token once a week and
+# speaks only when the answer is no. It is quiet when the three secrets are absent, because then the
+# uploader is dormant and the Apps Script poster is the live path.
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'      # Mondays 08:30 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+
+      - name: Exchange the refresh token
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set +e
+          if [ -z "$YT_CLIENT_ID" ] || [ -z "$YT_CLIENT_SECRET" ] || [ -z "$YT_REFRESH_TOKEN" ]; then
+            echo "The three YT secrets are not all set. The uploader is dormant and the Apps Script poster is the live path, so there is nothing to check." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          OUT="$(python3 tools/post_youtube.py --check-token 2>&1)"; rc=$?
+          printf '%s\n' "$OUT"
+          printf '%s\n' "$OUT" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$rc" -eq 0 ]; then
+            echo "Token works. Nothing was uploaded." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          WHY="$(printf '%s' "$OUT" | grep -oE 'invalid_grant|invalid_client|HTTP [0-9]+' | head -1)"
+          python3 tools/yt_token_alert.py "$WHY" || true
+          exit 1

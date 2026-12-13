@@ -1,0 +1,12 @@
+name: 1-validate
+on:
+  workflow_dispatch:
+    inputs:
+      episode: {description: "Episode folder, e.g. 01-chenab-bridge", default: "01-chenab-bridge"}
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/validate.py "episodes/${{ inputs.episode }}"
+      - run: python3 tools/make_description.py "episodes/${{ inputs.episode }}"

@@ -1,0 +1,124 @@
+name: 0a-draft
+on:
+  schedule:
+    - cron: '0 4,9,11,14 * * *'
+    - cron: '20 4,9,11,14 * * *'
+    - cron: '30,50 6 * * *'
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: 'Optional proposed episode slug; blank picks the next Wabi seed'
+        default: ''
+permissions:
+  contents: write
+concurrency:
+  group: bharat-draft
+  cancel-in-progress: false
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      NOTION_PAGE_ID: 4327b83d-09cc-8148-bb96-d39e11ecf932
+      NOTION_API_KEY: ${{ secrets.NOTION_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 50}
+      - name: Pick a proposed episode with a sourced seed packet
+        id: pick
+        env:
+          EPISODE: ${{ inputs.episode }}
+        run: |
+          set -euo pipefail
+          if [ -f content/HOLD ]; then exit 0; fi
+          python3 tools/seed_from_sheet.py
+          rc=0
+          args=()
+          if [ -n "$EPISODE" ]; then args+=("$EPISODE"); fi
+          EP=$(python3 tools/episode_state.py next-draft "${args[@]}") || rc=$?
+          case "$rc" in
+            0) echo "episode=$EP" >> "$GITHUB_OUTPUT" ;;
+            4) echo 'No proposed episode with a usable seed packet.' >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Write with Gemini
+        if: steps.pick.outputs.episode != ''
+        env:
+          EP: ${{ steps.pick.outputs.episode }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo writer > "$RUNNER_TEMP/gate"
+          rc=0
+          python3 tools/draft_episode.py "content/topics/${EP##*/}.json" || rc=$?
+          case "$rc" in
+            75) echo gemini_quota > "$RUNNER_TEMP/gate"; exit "$rc" ;;
+            76) echo subject_facts > "$RUNNER_TEMP/gate"; exit "$rc" ;;
+            0) ;;
+            *) exit "$rc" ;;
+          esac
+          bash tools/checkpoint.sh "$EP" written
+      - name: Review, validate sources and fetch photos
+        if: steps.pick.outputs.episode != ''
+        env:
+          EP: ${{ steps.pick.outputs.episode }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          set -euo pipefail
+          echo validate > "$RUNNER_TEMP/gate"
+          python3 tools/validate.py "$EP"
+          echo review > "$RUNNER_TEMP/gate"
+          for attempt in 1 2 3; do
+            rc=0
+            python3 tools/review_episode.py "$EP" || rc=$?
+            if [ "$rc" -eq 0 ]; then break; fi
+            if [ "$rc" -eq 2 ]; then echo reviewer_unavailable > "$RUNNER_TEMP/gate"; exit "$rc"; fi
+            if [ "$attempt" -eq 3 ]; then exit "$rc"; fi
+            rc=0
+            python3 tools/revise_episode.py "$EP" || rc=$?
+            case "$rc" in
+              75) echo gemini_quota > "$RUNNER_TEMP/gate"; exit "$rc" ;;
+              76) echo subject_facts > "$RUNNER_TEMP/gate"; exit "$rc" ;;
+              0) ;;
+              *) exit "$rc" ;;
+            esac
+          done
+          echo sources > "$RUNNER_TEMP/gate"
+          python3 tools/verify_sources.py "$EP"
+          echo photos > "$RUNNER_TEMP/gate"
+          rc=0
+          python3 tools/fetch_photos.py "$EP" || rc=$?
+          if [ "$rc" -eq 75 ]; then echo infrastructure > "$RUNNER_TEMP/gate"; exit "$rc"; fi
+          [ "$rc" -eq 0 ] || exit "$rc"
+          # The accepted rewrite, if any, is what the reviewed SHA binds.
+          bash tools/checkpoint.sh "$EP" reviewed
+      - name: Record a block after a content failure
+        if: failure() && steps.pick.outputs.episode != ''
+        env:
+          EP: ${{ steps.pick.outputs.episode }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          GATE=$(cat "$RUNNER_TEMP/gate" 2>/dev/null || echo infrastructure)
+          case "$GATE" in
+            validate) REASON='Script broke a format or length rule' ;;
+            review) REASON='Reviewer found a claim the facts do not support' ;;
+            sources) REASON='A fact rests on fewer than two publishers' ;;
+            photos) REASON='No licensed photo matched the episode' ;;
+            subject_facts) REASON='Seed does not document a change over time' ;;
+            gemini_quota)
+              REASON='Gemini writer hit a quota or rate limit (HTTP 429); not a script rejection'
+              printf '%s\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
+              python3 tools/notify_line.py --status failed --dir "$EP" --reason "$REASON"
+              exit 0 ;;
+            *) printf '%s\n' "Draft infrastructure stopped at $GATE; eligible for retry" >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+          esac
+          STOP=reviewed
+          if [ "$GATE" = subject_facts ]; then STOP=written; fi
+          python3 tools/episode_state.py block "$EP" "$REASON" "$STOP"
+          git add content/queue.json
+          bash tools/persist_git.sh "blocked: $EP at $GATE"
+          python3 tools/notify_line.py --status failed --dir "$EP" --reason "$REASON"
+          python3 tools/timeline_notion.py || echo 'Dashboard refresh pending; queue is the source of truth.' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,16 @@
+name: 9-upload-ledger-proof
+on:
+  push:
+    branches: [dup-upload-proof]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prove failed queue push, next scheduled guard and overlapping runs without YouTube
+        run: python3 tools/upload_ledger_selftest.py

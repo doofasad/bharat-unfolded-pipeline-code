@@ -1,0 +1,55 @@
+name: 7-script-duel
+
+# Two free models draft the same script, each reads the other's draft, and the series reviewer scores
+# both. The higher score wins. Two models agreeing that a line is unsupported is a hard flag and kills
+# that draft. Dispatch only: this never runs on a schedule and never posts anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: "Episode folder that already has facts in meta.json"
+        default: "episodes/05-bogibeel-bridge"
+      dry_run:
+        description: "yes = write duel.json only, leave script.json alone"
+        default: "yes"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bharat-duel
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Kolkata
+
+jobs:
+  duel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Run the duel
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          set -euo pipefail
+          ARGS=""
+          if [ "${{ inputs.dry_run }}" = "yes" ]; then ARGS="--dry-run"; fi
+          python3 tools/duel_script.py "${{ inputs.episode }}" $ARGS 2>&1 | tee /tmp/duel.txt
+          cat /tmp/duel.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the record in the repo
+        if: always()
+        run: |
+          set -euo pipefail
+          git config user.name "bharat-unfolded"
+          git config user.email "actions@users.noreply.github.com"
+          git add "${{ inputs.episode }}" content/usage.jsonl 2>/dev/null || true
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "duel: ${{ inputs.episode }}"
+          git push || (sleep 5 && git pull --rebase --autostash && git push)

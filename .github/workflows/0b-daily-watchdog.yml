@@ -1,0 +1,97 @@
+name: 0b-daily watchdog
+
+# GitHub's scheduler is best effort: a due slot can be delayed or dropped. 0-daily already has two
+# crons and a guard that allows one post a day. This file is the backstop for the case where both
+# of those crons are dropped. It publishes nothing itself. It only dispatches 0-daily, and only
+# when nothing has posted today and no daily run has been created in the last 90 minutes.
+
+on:
+  schedule:
+    - cron: '0 7 * * *'        # 12:30 IST, in case the 11:30 draft cron is dropped
+    - cron: '15 8 * * *'       # 13:45 IST, second chance for the draft
+    - cron: '15 12 * * *'      # 17:45 IST, 45 minutes after the 17:00 post time
+    - cron: '15 13 * * *'      # 18:45 IST
+    - cron: '15 14 * * *'      # 19:45 IST
+    - cron: '15 15 * * *'      # 20:45 IST
+    - cron: '45 16 * * *'      # 22:15 IST, the last chance before the day is lost
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  watch:
+    # only on its own two crons (or a manual run): the morning crons belong to draft_watch
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '15 12 * * *' || github.event.schedule == '15 13 * * *' || github.event.schedule == '15 14 * * *' || github.event.schedule == '15 15 * * *' || github.event.schedule == '45 16 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is today already covered?
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TODAY=$(TZ=Asia/Kolkata date +%F)
+          CUTOFF=$(date -u -d '90 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          POSTED=$(python3 -c "import json;q=json.load(open('content/queue.json'));print('yes' if [e for e in q.get('episodes',[]) if str(e.get('posted_at','')).startswith('$TODAY')] else 'no')")
+          # nothing is eligible, nothing can post: do not dispatch a run that has nothing to do
+          APPROVED=$(python3 -c "import json;q=json.load(open('content/queue.json'));print(sum(1 for e in q.get('episodes',[]) if e.get('status') in ('proposed','built') and e.get('stages',{}).get('reviewed')))")
+          RECENT=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow 0-daily.yml --limit 20 --json createdAt --jq "[.[] | select(.createdAt > \"$CUTOFF\")] | length")
+          echo "posted=$POSTED" >> "$GITHUB_OUTPUT"
+          echo "approved=$APPROVED" >> "$GITHUB_OUTPUT"
+          echo "recent=$RECENT" >> "$GITHUB_OUTPUT"
+          { echo "posted today: $POSTED"; echo "reviewed episodes eligible: $APPROVED"; echo "0-daily runs created since $CUTOFF: $RECENT"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Dispatch the daily
+        if: steps.state.outputs.posted != 'yes' && steps.state.outputs.approved != '0' && steps.state.outputs.recent == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The claim, not the queue, decides whether this dispatch is the one that posts: if another
+          # run already claimed today, this layer stands down without dispatching at all.
+          if ! python3 tools/day_claim.py check; then
+            echo "Another run holds today's claim; not dispatching." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh workflow run 0-daily.yml --repo "$GITHUB_REPOSITORY" --ref main
+          python3 tools/notify_line.py --status miss --reason "no post by this hour, dispatching the poster" || true
+      - name: Stand down
+        if: steps.state.outputs.posted == 'yes' || steps.state.outputs.approved == '0' || steps.state.outputs.recent != '0'
+        run: |
+          echo "Nothing to do: today is already posted, nothing is eligible, or a daily run is recent." >> "$GITHUB_STEP_SUMMARY"
+
+  draft_watch:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 7 * * *' || github.event.schedule == '15 8 * * *'
+    # The morning draft is the only way a script reaches him, and a dropped cron there would mean a
+    # day with nothing new to read. This dispatches 0a-draft when by 12:30 IST nothing has posted,
+    # no script is waiting for his approval, and no draft run has been created in the last hour.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Is a draft in hand?
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TODAY=$(TZ=Asia/Kolkata date +%F)
+          CUTOFF=$(date -u -d '60 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
+          STATE=$(python3 -c "import json;q=json.load(open('content/queue.json'));p=[e for e in q.get('episodes',[]) if str(e.get('posted_at','')).startswith('$TODAY')];print('posted' if p else 'none')")
+          RECENT=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow 0a-draft.yml --limit 20 --json createdAt --jq "[.[] | select(.createdAt > \"$CUTOFF\")] | length")
+          echo "state=$STATE" >> "$GITHUB_OUTPUT"
+          echo "recent=$RECENT" >> "$GITHUB_OUTPUT"
+          { echo "draft state: $STATE"; echo "0a-draft runs created since $CUTOFF: $RECENT"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Dispatch the draft
+        if: steps.state.outputs.state == 'none' && steps.state.outputs.recent == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run 0a-draft.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - name: Stand down
+        if: steps.state.outputs.state != 'none' || steps.state.outputs.recent != '0'
+        run: |
+          echo "Nothing to do: today is posted, a draft is already waiting, or a draft run is recent." >> "$GITHUB_STEP_SUMMARY"

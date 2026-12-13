@@ -1,0 +1,52 @@
+name: 9-burn-probe
+
+# What one draft really costs, measured on the live APIs.
+#
+# Dispatch only, and it writes nothing back: the draft goes to a temp folder, the reviewer's score
+# stays out of the real review log, and the token counts come from the providers' own usage fields.
+# The numbers it prints are the answer to "what does five drafts a day cost in tokens and rupees".
+#
+# It makes four real calls: the paid writer (Sarvam 105B) the daily run uses today, the free Gemini
+# base the duel uses, the Groq cross-review of that draft, and the Sarvam reviewer. Expect a few
+# rupees of credits, no more.
+
+on:
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: "Episode folder with verified facts in meta.json"
+        default: "episodes/03-atal-tunnel"
+      per_day:
+        description: "Drafts a day to multiply by"
+        default: "5"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bharat-burn-probe
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Kolkata
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Measure
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -uo pipefail
+          python3 tools/burn_probe.py "${{ inputs.episode }}" --per-day=${{ inputs.per_day }} 2>&1 | tee /tmp/burn.txt
+          cat /tmp/burn.txt >> "$GITHUB_STEP_SUMMARY"
+          # the probe's own lines in content/usage.jsonl are not committed: this run is a measurement,
+          # not a build
+          git checkout -- content/usage.jsonl 2>/dev/null || true

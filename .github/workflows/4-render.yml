@@ -1,0 +1,42 @@
+name: 4-render
+on:
+  workflow_dispatch:
+    inputs:
+      episode: {description: "Episode folder", default: "01-chenab-bridge"}
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - uses: actions/setup-node@v4
+        with: {node-version: "22"}
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: pip install pillow numpy
+      - name: Base layer (one mp4 per scene)
+        run: |
+          N=$(python3 -c "import json;print(len(json.load(open('episodes/${{ inputs.episode }}/scenes.json'))))")
+          for i in $(seq 0 $((N-1))); do python3 tools/render/engine.py "episodes/${{ inputs.episode }}" $i; done
+      - name: Overlays (HTML/GSAP -> MOV alpha)
+        run: python3 tools/render/overlays.py "episodes/${{ inputs.episode }}"
+      - name: Motion check (overlay movement + plausibility asserts)
+        run: python3 tools/motion_check.py "episodes/${{ inputs.episode }}"
+      - name: Assemble final.mp4
+        run: python3 tools/render/build.py "episodes/${{ inputs.episode }}"
+      - name: Quality gate
+        run: python3 tools/quality_gate.py "episodes/${{ inputs.episode }}"
+      - name: Frame gate (per-scene STRONG/OK/WEAK)
+        run: python3 tools/frame_gate.py "episodes/${{ inputs.episode }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "final-${{ inputs.episode }}", path: "episodes/${{ inputs.episode }}/final.mp4"}
+      # The dashboard reads the queue, so a stage that is not stamped is invisible there.
+      - name: Record the built stage
+        if: success()
+        run: |
+          python3 tools/episode_state.py stage "episodes/${{ inputs.episode }}" built
+          git add content/queue.json
+          bash tools/persist_git.sh "built: ${{ inputs.episode }}" || echo "nothing new to commit"

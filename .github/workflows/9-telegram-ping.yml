@@ -1,0 +1,45 @@
+name: 9-telegram-ping
+
+# One real alert through the same path the 12:00 draft alert uses, so the channel can be proved
+# before it matters. Manual only: it never runs on a schedule and never touches the queue.
+
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "Message to send (blank = the standard test alert)"
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Send one alert
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TEXT: ${{ inputs.text }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TEXT" ]; then
+            python3 tools/review_loop.py ping --text "$TEXT" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            python3 tools/review_loop.py ping | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep the chat id it found
+        if: always()
+        run: |
+          set -euo pipefail
+          git config user.email "actions@github.com"
+          git config user.name "pipeline"
+          git add content/telegram.json 2>/dev/null || true
+          git diff --cached --quiet && { echo "no chat id to save"; exit 0; }
+          git commit -m "telegram: save the alert chat id"
+          git pull --rebase --autostash || true
+          git push || (sleep 5 && git pull --rebase --autostash && git push) || echo "push skipped"

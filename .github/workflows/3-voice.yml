@@ -1,0 +1,39 @@
+name: 3-voice
+on:
+  workflow_dispatch:
+    inputs:
+      episode: {description: "Episode folder", default: "01-chenab-bridge"}
+      force: {description: "Type YES to regenerate existing audio (owner only)", default: "no"}
+jobs:
+  voice:
+    runs-on: ubuntu-latest
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@v4
+      # The owner removed per-episode approval on 13 Dec 2026 ("Don't need my approval..
+      # just inform me at each step clearly"), so the reviewed stamp is the gate: the
+      # episode must have passed review and its script must still match the bytes reviewed.
+      - name: Reviewed-script gate
+        run: python3 tools/episode_state.py assert-build "episodes/${{ inputs.episode }}"
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: TTS (one request per line, keeps existing audio)
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: |
+          FORCE=""; test "${{ inputs.force }}" = "YES" && FORCE="--force"
+          python3 tools/voice.py "episodes/${{ inputs.episode }}" $FORCE
+      - name: Commit audio
+        run: |
+          git config user.email "actions@github.com"; git config user.name "pipeline"
+          git add "episodes/${{ inputs.episode }}/audio" "episodes/${{ inputs.episode }}/durs.json"
+          git commit -m "voice for ${{ inputs.episode }}" || echo "nothing new"
+          git push
+      # The dashboard reads the queue, so a stage that is not stamped is invisible there.
+      - name: Record the voiced stage
+        run: |
+          python3 tools/episode_state.py stage "episodes/${{ inputs.episode }}" voiced
+          git add content/queue.json
+          bash tools/persist_git.sh "voiced: ${{ inputs.episode }}"

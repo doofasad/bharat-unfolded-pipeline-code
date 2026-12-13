@@ -1,0 +1,24 @@
+name: 9-reviewer-selftest
+
+# Proves the reviewer holds known-bad text and passes a clean script. Dispatch only: it is a
+# test of the gate, not part of the daily run. Run it after any change to the reviewer, its
+# prompt, or the hard-flag list.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Known-bad text must be held, a clean script must pass
+        env:
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: python3 tools/reviewer_selftest.py

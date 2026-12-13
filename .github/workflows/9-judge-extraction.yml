@@ -1,0 +1,63 @@
+name: 9-judge-extraction
+
+# The pipeline's own reviewer rules, run over the 50 scripts from the five AI documents, on the two
+# free providers (Groq and Gemini). Dispatch only: it scores scripts that are already committed and
+# never drafts, queues, voices or posts anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "tool:num to judge, e.g. ChatGPT:3. Empty = every script not yet scored"
+        default: ""
+      force:
+        description: "yes = judge again what is already scored"
+        default: "no"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: judge-extraction
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Kolkata
+
+jobs:
+  judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+
+      - name: Judge the scripts
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          ARGS=""
+          if [ -n "${{ inputs.only }}" ]; then ARGS="$ARGS --only ${{ inputs.only }}"; fi
+          if [ "${{ inputs.force }}" = "yes" ]; then ARGS="$ARGS --force"; fi
+          python3 tools/judge_extraction.py $ARGS 2>&1 | tee /tmp/judge.txt
+          cat /tmp/judge.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Render the page from what was judged
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 tools/reference_page.py | tail -20 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the record in the repo
+        if: always()
+        run: |
+          set -euo pipefail
+          git config user.name "bharat-unfolded"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A content/reference
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "judge: the 50 AI-document scripts scored on the free providers"
+          git push || (sleep 5 && git pull --rebase --autostash && git push)

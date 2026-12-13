@@ -1,0 +1,64 @@
+# Bharat Unfolded subject and alias register. Episode state is in content/queue.json.
+slug,title,aliases,subject_type
+01-chenab-bridge,Chenab Bridge: India's Highest Railway Bridge,"Chenab Bridge; arch bridge over the Chenab at Reasi, J&K",bridge
+02-pamban-bridge,Pamban Bridge: India's 100-Year Sea Bridge Gets a New Life,"Pamban Bridge; New Pamban Bridge (vertical-lift span, 2024); old Pamban Bridge (1914 rolling-lift span)",bridge
+03-atal-tunnel,Atal Tunnel: The Highway That Cuts Through a Himalayan Pass,Rohtang Tunnel (former name),other
+04-mumbai-trans-harbour-link,Atal Setu: India's Longest Sea Bridge,Mumbai Trans Harbour Link (MTHL); Sewri-Nhava Sheva Atal Setu,bridge
+06-dhola-sadiya-bridge,Bhupen Hazarika Setu: Six Hours to One,Dhola-Sadiya Bridge; Dhola Sadiya Bridge,bridge
+05-bogibeel-bridge,"Bogibeel Bridge: Train Below, Road Above",Bogibeel Rail-cum-Road Bridge,bridge
+12-tehri-dam,Tehri Dam: India's Tallest Dam,Tehri Hydro Power Complex,dam
+28-chandrayaan-3,Chandrayaan-3: The Landing at the Moon's South Pole,"Chandrayaan-3 (Vikram lander, Pragyan rover)",other
+29-aditya-l1,Aditya-L1: India's Sun Watch,Aditya-L1 solar observatory at L1,other
+37-brihadeeswara-temple,Brihadeeswara Temple: 80 Tonnes on Top,"Brihadeeswara Temple; Peruvudaiyar Kovil; Big Temple, Thanjavur",other
+38-pir-panjal-tunnel,Pir Panjal Railway Tunnel: 11 km Under a Mountain,Banihal-Qazigund tunnel,rail line
+42-chand-baori,"Chand Baori: 3,500 Steps Down","Chand Baori stepwell, Abhaneri",other
+43-pslv-c37-104-satellites,PSLV-C37: 104 Satellites on One Rocket,"PSLV-C37, 104 satellites on one launch",launch vehicle
+07-anji-khad-bridge,Anji Khad Bridge: India's First Cable-Stayed Rail Bridge,Anji Khad cable-stayed rail bridge,bridge
+08-signature-bridge,Signature Bridge: Delhi's Tilted Pylon,"Wazirabad Signature Bridge, Delhi",bridge
+09-vizhinjam-port,Vizhinjam Port: India's Deepest Container Port,Vizhinjam Port; Vizhinjam transshipment deepwater project,port
+10-vadhavan-port,Vadhavan Port: The Next Giant on the West Coast,"Vadhvan Port, Palghar",port
+11-mundra-port,Mundra Port: India's Largest Private Port,Mundra Port and SEZ,port
+13-sardar-sarovar-dam,Sardar Sarovar Dam: Watering a State Through Canals,Narmada Dam,dam
+14-bhakra-nangal,Bhakra Dam: The Concrete Giant of the Sutlej,Bhakra-Nangal Dam,dam
+15-polavaram,Polavaram: The Dam That Will Bend a River,Polavaram Irrigation Project; Indira Sagar (Godavari),dam
+16-kaleshwaram,Kaleshwaram: Pushing a River Uphill,Kaleshwaram project,other
+17-kolkata-metro,"Kolkata Metro: India's First, and Now Under a River",Calcutta Metro,other
+18-delhi-metro,Delhi Metro: The Network That Changed a City,Delhi Metro Rail Corporation network,other
+21-konkan-railway,Konkan Railway: 741 km Along the Sea,"Konkan Railway, Roha to Thokur",rail line
+22-mumbai-ahmedabad-hsr,Bullet Train: India's First High-Speed Rail Line,MAHSR; Bullet Train project,rail line
+23-eastern-dfc,Eastern Freight Corridor: A Railway Only for Cargo,EDFC,rail line
+24-western-dfc,Western Freight Corridor: Double-Stacked Containers,WDFC,rail line
+25-sela-tunnel,"Sela Tunnel: Built at 13,000 Feet","Sela Tunnel, Arunachal Pradesh",other
+26-zojila-tunnel,Zojila Tunnel: The Road That Never Closes,"Zojila Tunnel, Ladakh",other
+27-mumbai-coastal-road,Mumbai Coastal Road: A Highway Reclaimed from the Sea,"Coastal Road (South), Mumbai",other
+30-ins-vikrant,INS Vikrant: The Carrier India Built,IAC-1; indigenous aircraft carrier,other
+31-noida-airport,Noida International Airport: The Airport Rising at Jewar,Jewar Airport; DXN,other
+32-navi-mumbai-airport,Navi Mumbai Airport: Mumbai's Second Airport,Ulwe airport; D. B. Patil International Airport,other
+33-statue-of-unity,Statue of Unity: The World's Tallest Statue,"Statue of Unity, Kevadia",other
+39-bandra-worli-sea-link,Bandra-Worli Sea Link: Mumbai's Bridge Over Open Sea,Rajiv Gandhi Sea Link; BWSL,bridge
+40-kailasa-temple-ellora,Kailasa Temple: A Temple Carved from One Rock,"Kailasanatha Temple, Ellora Cave 16",other
+41-iron-pillar-delhi,"Iron Pillar of Delhi: 1,600 Years Without Rust","Iron Pillar, Mehrauli",other
+44-lonar-crater-lake,Lonar Crater: A Meteor Lake in Basalt,Lonar Sarovar,other
+45-living-root-bridges,Living Root Bridges: Bridges That Grow,"Jingkieng Jri, Meghalaya",bridge
+46-dholavira-reservoirs,Dholavira: A Harappan City Built Around Water,"Dholavira, Rann of Kutch",other
+47-pfbr-thorium,PFBR Kalpakkam: India's Fast Breeder Step,"PFBR, Kalpakkam",other
+48-kolkata-underwater-metro,Kolkata Underwater Metro: A Train Beneath the Hooghly,Kolkata underwater metro; Green Line under-river section; Howrah Maidan-Esplanade,other
+49-rani-ki-vav,Rani-ki-Vav: A Stepwell Built Like an Inverted Temple,"Rani-ki-Vav, Patan",other
+50-mangalyaan,Mangalyaan: Six Months That Became Eight Years,Mangalyaan; Mangalyaan-1; MOM,other
+51-kochi-metro,Kochi Metro Goes Driverless: A New Era for Commuters,Kochi Metro Rail Limited network,other
+52-kudankulam-nuclear-power-plant,"Kudankulam Unit‑4 Starts Power Generation, Boosting India's Clean Energy","Kudankulam, Unit 4",other
+53-indira-gandhi-international-airport,How Delhi's IGI Airport Became India's Green Gateway,"IGI Airport, Delhi; DEL",other
+54-mullaperiyar-dam,How a 130‑year‑old dam threatens millions – record water levels & seismic fears,"Mullaperiyar, Periyar river",dam
+55-mars-orbiter-mission,How India turned a cancelled lunar bus into a Mars orbiter against all odds,Mangalyaan; MOM,other
+56-ranaghat-krishnanagar-city-lalgola-line,Rail Revival on the Bengal Frontier,"Bhagirathi bridge (the seed's own facts, unnamed)",rail line
+57-chhatrapati-shivaji-maharaj-internationa,How Mumbai Airport Overcame Chaos to Handle Millions,"CSMIA, Mumbai; Sahar Airport (former name); BOM",other
+58-jaitapur-nuclear-power-project,France-India Nuclear Deal Sparks Hope for Coastal Maharashtra,"Jaitapur, Ratnagiri",other
+59-kempegowda-international-airport,Kempegowda Airport: India's Solar Giant,"BLR; Bengaluru airport, Devanahalli",other
+60-group-of-monuments-at-mahabalipuram,Mahabalipuram's Timeless Stone Stories,Mamallapuram,other
+61-uttarakhand-tunnel-rescue,How 41 Trapped Workers Were Saved in a Himalayan Tunnel Collapse,Uttarkashi tunnel rescue (2023),other
+62-chennai-international-airport,From First Flight to 22 Million Passengers: Chennai Airport’s Century-Long Journey,MAA; Meenambakkam,other
+wabi-03-bairabi-sairang,Bairabi-Sairang: Aizawl's first railway,Aizawl rail link; Bhairabi-Sairang line,rail line
+wabi-05-chandrayaan-2,Chandrayaan-2: The orbiter that outlived the crash,"Chandrayaan-2 (Vikram lander, Pragyan rover)",other
+wabi-09-kochi-water-metro,Kochi Water Metro: The metro with no tracks,Kochi Water Metro Limited boats,other
+wabi-10-mumbai-pune-expressway,Mumbai-Pune Expressway: Through the Ghats,Yashwantrao Chavan Expressway (alias not confirmed from a source here),other
+wabi-cut-samruddhi,Samruddhi Mahamarg,Mumbai-Nagpur Expressway,other
